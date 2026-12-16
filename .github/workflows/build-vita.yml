@@ -2,7 +2,7 @@ name: Build PS Vita VPK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [key-crafting-test]
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -35,6 +35,39 @@ jobs:
           assert s.count(old) == 1, "Upstream source changed"
           p.write_text(s.replace(old,new))
           PY
+      - name: Patch key recipes and diagnostic starting supplies
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def replace_once(s, old, new):
+              assert s.count(old) == 1, old
+              return s.replace(old, new)
+          p = Path("gameplay/intern.cpp")
+          s = p.read_text()
+          s = replace_once(s, '"1_-1_53"', '"-1_1_53"')
+          s = replace_once(s, '"0_-1_53"', '"-1_0_53"')
+          recipes = re.findall(r'"(-?\d+_-?\d+_-?\d+)"', s)
+          assert len(recipes) >= 98
+          assert all(x == '_'.join(sorted(x.split('_'))) for x in recipes)
+          p.write_text(s)
+          p = Path("gameplay/events_41.cpp")
+          s = p.read_text()
+          old = '    event_497_6_end: ;'
+          start = s.index('void Frames::event_func_3195()')
+          end = s.index(old, start)
+          pos = s.rfind('    }', start, end)
+          assert pos > start
+          s = s[:pos] + '''        {
+              const int diagnostic_items[] = {1, 0, 7, 6, 43, 53, 53, 53, 53, 53, 84, 84, 84, 84, 84};
+              for (int i = 0; i < 15; ++i) {
+                  ((AssociateArray*)get_instance(gameVariables_instances))->set_string(str_desk_32+number_to_string(0)+str_slot_617+number_to_string(i+1), number_to_string(diagnostic_items[i])+str__96+number_to_string(100));
+              }
+          }
+          ''' + s[pos:]
+          s = replace_once(s, '((Active*)get_instance(playerBase_instances))->alterables->values.set(10, 30);', '((Active*)get_instance(playerBase_instances))->alterables->values.set(10, 100);')
+          p.write_text(s)
+          PY
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake make gcc g++ git curl wget xz-utils unzip pkg-config
       - name: Install VitaSDK
@@ -47,9 +80,11 @@ jobs:
           vdpm pacman -- -S --noconfirm sdl2_vitagl vitaGL openal-soft libpng zlib libjpeg-turbo freetype libogg libvorbis
       - name: Build patched game
         run: bash build.sh
+      - name: Rename diagnostic VPK
+        run: cp build/TheEscapists.vpk 'build/Escapists Key Crafting Test.vpk'
       - name: Upload VPK
         uses: actions/upload-artifact@v4
         with:
-          name: TheEscapists-solitary-fix
-          path: build/TheEscapists.vpk
+          name: Escapists-Key-Crafting-Test
+          path: build/Escapists Key Crafting Test.vpk
           if-no-files-found: error
