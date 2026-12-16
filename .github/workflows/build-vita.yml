@@ -45,6 +45,7 @@ jobs:
           cd /tmp/vdpm
           ./bootstrap-vitasdk.sh
           ./install-all.sh
+          vdpm sdl2_vitagl
       - name: Build patched game
         run: bash build.sh
       - name: Upload VPK
