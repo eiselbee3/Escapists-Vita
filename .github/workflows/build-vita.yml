@@ -44,8 +44,7 @@ jobs:
           git clone https://github.com/vitasdk/vdpm.git /tmp/vdpm
           cd /tmp/vdpm
           ./bootstrap-vitasdk.sh
-          ./install-all.sh
-          vdpm pacman -- -S --noconfirm sdl2_vitagl
+          vdpm pacman -- -S --noconfirm sdl2_vitagl vitaGL openal-soft libpng zlib libjpeg-turbo freetype libogg libvorbis
       - name: Build patched game
         run: bash build.sh
       - name: Upload VPK
