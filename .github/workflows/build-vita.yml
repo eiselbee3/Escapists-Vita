@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      VITASDK: /usr/local/vitasdk
+      VITASDK: /home/runner/vitasdk
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,8 +39,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y cmake make gcc g++ git curl wget xz-utils unzip pkg-config
       - name: Install VitaSDK
         run: |
-          sudo mkdir -p "$VITASDK"
-          sudo chown -R "$USER" "$VITASDK"
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
           export PATH="$VITASDK/bin:$PATH"
           git clone https://github.com/vitasdk/vdpm.git /tmp/vdpm
