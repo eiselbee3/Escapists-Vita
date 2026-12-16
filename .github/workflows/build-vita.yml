@@ -1,0 +1,57 @@
+name: Build PS Vita VPK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      VITASDK: /usr/local/vitasdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Atom3x/TheEscapistsVita
+          ref: main
+      - name: Patch solitary input
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("vita/controls.cpp")
+          s = p.read_text()
+          old = "object->layer && object->layer->visible && object->blend_color.a > 0) return true;"
+          new = """object->layer && object->layer->visible && object->blend_color.a > 0) {
+                    if (type == screenFade_type && frame.group_code_1 &&
+                        frame.group_code_caught_solitary_1 && object->blend_color.a == 255) {
+                        Active* panel = static_cast<Active*>(first(frame, dialogPanel_type));
+                        FrameObject* vars = first(frame, gameVariables_type);
+                        if (panel && (panel->flags & VISIBLE) && !(panel->flags & DESTROYING) &&
+                            panel->test_animation(29) && panel->test_directions(256) &&
+                            vars && static_cast<AssociateArray*>(vars)->get_value("EndCounter") == 0)
+                            continue;
+                    }
+                    return true;
+                }"""
+          assert s.count(old) == 1, "Upstream source changed"
+          p.write_text(s.replace(old,new))
+          PY
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y cmake make gcc g++ git curl wget xz-utils unzip pkg-config
+      - name: Install VitaSDK
+        run: |
+          sudo mkdir -p "$VITASDK"
+          sudo chown -R "$USER" "$VITASDK"
+          echo "$VITASDK/bin" >> "$GITHUB_PATH"
+          export PATH="$VITASDK/bin:$PATH"
+          git clone https://github.com/vitasdk/vdpm.git /tmp/vdpm
+          cd /tmp/vdpm
+          ./bootstrap-vitasdk.sh
+          ./install-all.sh
+      - name: Build patched game
+        run: bash build.sh
+      - name: Upload VPK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TheEscapists-solitary-fix
+          path: build/TheEscapists.vpk
+          if-no-files-found: error
