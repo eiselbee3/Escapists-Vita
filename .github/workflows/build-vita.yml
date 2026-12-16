@@ -35,6 +35,97 @@ jobs:
           assert s.count(old) == 1, "Upstream source changed"
           p.write_text(s.replace(old,new))
           PY
+      - name: Patch crafting and Vita quality of life
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def edit(p, old, new):
+              s = p.read_text()
+              assert s.count(old) == 1, old
+              p.write_text(s.replace(old,new))
+          p = Path("gameplay/intern.cpp")
+          edit(p, '"1_-1_53"', '"-1_1_53"')
+          edit(p, '"0_-1_53"', '"-1_0_53"')
+          recipes = re.findall(r'std::string\s+\w+\("(-?\d+_-?\d+_-?\d+)",\s*\d+\)', p.read_text())
+          assert len(recipes) == 98 and all(x == '_'.join(sorted(x.split('_'))) for x in recipes)
+          p = Path("vita/game-settings.h")
+          edit(p, 'void vita_settings_reset();', 'bool vita_nameplates_enabled();\nvoid vita_nameplates_toggle(Frames& frame);\nvoid vita_settings_reset();')
+          p = Path("vita/settings.cpp")
+          edit(p, '    std::string message;', '    std::string message;\n    bool nameplates = true;')
+          edit(p, 'void vita_settings_reset() {', '''bool vita_nameplates_enabled() { return nameplates; }
+          void vita_nameplates_toggle(Frames& frame) {
+              if (!settingsOpen(frame)) return;
+              INI* settings = static_cast<INI*>(findObject(frame, gameSettings_type));
+              if (!settings || settings->filename.empty()) return;
+              nameplates = !nameplates;
+              settings->set_string("Settings", "Nameplates", nameplates ? "1" : "0");
+              settings->save_file();
+          }
+          void vita_settings_reset() {''')
+          edit(p, '    const std::string saved = settings->get_string_default("Settings", "Lang", "");', '    nameplates = settings->get_string_default("Settings", "Nameplates", "1") != "0";\n    const std::string saved = settings->get_string_default("Settings", "Lang", "");')
+          p = Path("vita/controls.cpp")
+          edit(p, '#include <cmath>', '#include <cmath>\n#include <cctype>')
+          edit(p, '    if (paused) state.inventory = false;', '''    if (frame.index == 9 && frame.group_base_layer_1 && pad.select && !state.previous.select)
+                  vita_nameplates_toggle(frame);
+              if (paused) state.inventory = false;''')
+          edit(p, '    bool left = (!renaming', '''    // Snap a fresh world tap to a nearby NPC's opaque collision point.
+              // Keep original event logic, range, combat and item-use behavior.
+              if (gameplay && !modal && !paused && !state.inventory && !alternate &&
+                  !state.combat && !state.carrying && gameValue(frame, "SelectedItem") < 0 &&
+                  touch && !state.touchSeen && player) {
+                  int pb[4]; player->get_screen_aabb(pb);
+                  int px = (pb[0]+pb[2])/2, py = (pb[1]+pb[3])/2;
+                  const Target* best = nullptr;
+                  int score = 100000;
+                  for (const Target& t : all) {
+                      if (!worldProxy(t.object->id) || t.object->layer != player->layer) continue;
+                      int dx = t.x-px, dy = t.y-py;
+                      if (dx*dx+dy*dy > 36*36) continue;
+                      int cx = (t.box[0]+t.box[2])/2;
+                      int width = t.object->alterables ? int(t.object->alterables->strings.get(0).size())*4 : 0;
+                      bool above = t.object->id == inmateBase_type && std::abs(state.x-cx)<=9 &&
+                          state.y>=t.box[1]-16 && state.y<t.box[1];
+                      bool below = vita_nameplates_enabled() && std::abs(state.x-cx)<=std::max(8,width/2) &&
+                          state.y>=t.box[3] && state.y<=t.box[3]+9;
+                      bool body = state.x>=t.box[0] && state.x<t.box[2] && state.y>=t.box[1] && state.y<t.box[3];
+                      int d = (state.x-cx)*(state.x-cx)+(state.y-t.y)*(state.y-t.y);
+                      if ((above || below || body) && d<score) { best=&t; score=d; }
+                  }
+                  if (best) { state.x=best->x; state.y=best->y; focus(*best); }
+              }
+              bool left = (!renaming''')
+          edit(p, '    if (frame.index == 9 && frame.group_base_layer_1) {\n        Render::set_offset', '''    if ((frame.index == 6 || frame.index == 11) && vita_nameplates_enabled() &&
+                  !state.modal && !state.inventory && !frame.group_code_menu_1) {
+                  FrameObject* player = first(frame, playerBase_type);
+                  for (int type : {inmateBase_type, guardBase_type}) {
+                      ObjectList& list = frame.instances.items[type];
+                      for (auto it=list.begin(); it!=list.end(); ++it) {
+                          FrameObject* obj=it->obj;
+                          Target t;
+                          if (!player || !obj || obj->layer!=player->layer || !obj->alterables || !target(obj,t)) continue;
+                          std::string name=obj->alterables->strings.get(0);
+                          if (name.empty()) continue;
+                          if (name.size()>24) name.resize(24);
+                          int x=(t.box[0]+t.box[2])/2-VITA_CANVAS_X-int(name.size())*2;
+                          int y=t.box[3]+2;
+                          if (y+6>VITA_CANVAS_HEIGHT) continue;
+                          pixelRect(x-1,y-1,x+int(name.size())*4,y+6,Color(20,20,20,220));
+                          Color ink=type==guardBase_type ? Color(155,205,255) : Color(255,255,255);
+                          for (char c : name) {
+                              unsigned int bits=pixelGlyph(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+                              for(int row=0;row<5;++row) for(int col=0;col<3;++col)
+                                  if(bits & (1u<<(14-row*3-col))) pixelRect(x+col,y+row,x+col+1,y+row+1,ink);
+                              x+=4;
+                          }
+                      }
+                  }
+              }
+              if (frame.index == 9 && frame.group_base_layer_1) {
+                  Render::set_offset''')
+          edit(p, '        drawSettingsStatus();', '''        drawSettingsStatus();
+                  pixelText(20, 216, vita_nameplates_enabled() ? "SELECT: NAMES ON" : "SELECT: NAMES OFF", Color(239,182,92));''')
+          PY
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y cmake make gcc g++ git curl wget xz-utils unzip pkg-config
       - name: Install VitaSDK
@@ -47,9 +138,11 @@ jobs:
           vdpm pacman -- -S --noconfirm sdl2_vitagl vitaGL openal-soft libpng zlib libjpeg-turbo freetype libogg libvorbis
       - name: Build patched game
         run: bash build.sh
+      - name: Rename VPK
+        run: cp build/TheEscapists.vpk 'build/Escapists Quality of Life.vpk'
       - name: Upload VPK
         uses: actions/upload-artifact@v4
         with:
-          name: TheEscapists-solitary-fix
-          path: build/TheEscapists.vpk
+          name: Escapists-Quality-of-Life
+          path: build/Escapists Quality of Life.vpk
           if-no-files-found: error
